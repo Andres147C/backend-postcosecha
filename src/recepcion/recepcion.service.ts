@@ -47,6 +47,9 @@ const SQL_COSECHAS = `
      AND ta.estado = 'FINALIZADA'
      AND r.estado <> 'ANULADO'`;
 
+/** Kilos con coma decimal, como se muestran en el sistema (51,6 kg). */
+const kg = (n: number) => `${n.toLocaleString('es-EC', { maximumFractionDigits: 2 })} kg`;
+
 /** Fecha de hoy en Ecuador (la del servidor de base puede estar en otra zona). */
 const HOY = `(now() AT TIME ZONE 'America/Guayaquil')::date`;
 
@@ -108,6 +111,14 @@ export class RecepcionService {
       }
       if (cosecha.recepcion_id) {
         throw error(409, 'Esta cosecha ya tiene su recepción registrada');
+      }
+      // INC-01: no se puede recibir más fruta de la que se cosechó en el campo.
+      const cosechado = cosecha.peso_cosechado == null ? null : Number(cosecha.peso_cosechado);
+      if (cosechado != null && cosechado > 0 && datos.peso_recibido > cosechado) {
+        throw error(
+          400,
+          `El peso recibido (${kg(datos.peso_recibido)}) no puede ser mayor que el peso cosechado en el campo (${kg(cosechado)})`,
+        );
       }
 
       const [{ hoy }] = await tx.query(`SELECT ${HOY}::text AS hoy`);

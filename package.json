@@ -14,7 +14,9 @@
     "start:procesamiento": "nest start --entryFile main-procesamiento",
     "start:comercializacion": "nest start --entryFile main-comercializacion",
     "start:trazabilidad": "nest start --entryFile main-trazabilidad",
-    "start:prod": "node dist/main"
+    "start:prod": "node dist/main",
+    "test": "jest",
+    "test:cov": "jest --coverage"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
@@ -27,6 +29,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
     "helmet": "^8.1.0",
+    "pdfkit": "0.17.2",
     "pg": "^8",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
@@ -36,13 +39,31 @@
     "@nestjs/cli": "^11.0.0",
     "@nestjs/schematics": "^11.0.0",
     "@types/express": "^5.0.0",
+    "@types/jest": "29.5.14",
     "@types/node": "^24.0.0",
+    "@types/pdfkit": "0.17.3",
+    "jest": "29.7.0",
     "prettier": "^3.4.2",
     "source-map-support": "^0.5.21",
+    "ts-jest": "29.2.5",
     "ts-loader": "^9.5.2",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.3"
   },
-  "packageManager": "yarn@1.22.22"
+  "packageManager": "yarn@1.22.22",
+  "jest": {
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "rootDir": "src",
+    "testRegex": ".*\\.spec\\.ts$",
+    "transform": {
+      "^.+\\.(t|j)s$": "ts-jest"
+    },
+    "coverageDirectory": "../coverage",
+    "testEnvironment": "node"
+  }
 }

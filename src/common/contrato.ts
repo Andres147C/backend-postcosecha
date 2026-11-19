@@ -134,7 +134,47 @@ export const PATRONES_TRAZABILIDAD = {
   lotes: 'trazabilidad.lotes',
   generarQr: 'trazabilidad.qr.generar',
   consultar: 'trazabilidad.consultar',
+  publico: 'trazabilidad.publico',
+  reporte: 'reportes.generar',
 } as const;
+
+// ------------------------------------------------ Sprint 5: reportes (RF08)
+
+export const REPORTES = {
+  produccion: 'Producción por fecha',
+  cosecha_lote: 'Cosecha por lote',
+  perdidas: 'Pérdidas',
+  almacenamiento: 'Almacenamiento',
+  procesamiento: 'Procesamiento',
+  ventas: 'Ventas e ingresos',
+  trazabilidad: 'Trazabilidad',
+} as const;
+export type TipoReporte = keyof typeof REPORTES;
+export const TIPOS_REPORTE = Object.keys(REPORTES) as TipoReporte[];
+
+export interface DatosReporte {
+  tipo: TipoReporte;
+  desde?: string;
+  hasta?: string;
+}
+
+export interface Columna {
+  clave: string;
+  titulo: string;
+  tipo: 'texto' | 'numero' | 'kg' | 'usd' | 'pct' | 'fecha';
+}
+
+export interface Reporte {
+  tipo: TipoReporte;
+  titulo: string;
+  desde: string;
+  hasta: string;
+  generado_at: string;
+  columnas: Columna[];
+  filas: Record<string, unknown>[];
+  totales: Record<string, unknown> | null;
+  resumen: { titulo: string; valor: string }[];
+}
 
 export const CLIENTE_COMERCIALIZACION = 'CLIENTE_COMERCIALIZACION';
 export const CLIENTE_TRAZABILIDAD = 'CLIENTE_TRAZABILIDAD';

@@ -14,6 +14,7 @@ import { SesionGuard } from './auth/sesion.guard';
 import { ComercializacionController } from './comercializacion.controller';
 import { GatewayController } from './gateway.controller';
 import { ProcesamientoController } from './procesamiento.controller';
+import { PublicoController, ReportesController } from './reportes.controller';
 
 /** API Gateway: HTTP hacia afuera, TCP hacia los microservicios (recepción, procesamiento, comercialización y trazabilidad). */
 @Module({
@@ -71,7 +72,7 @@ import { ProcesamientoController } from './procesamiento.controller';
       },
     ]),
   ],
-  controllers: [GatewayController, ProcesamientoController, ComercializacionController],
+  controllers: [GatewayController, ProcesamientoController, ComercializacionController, ReportesController, PublicoController],
   providers: [SesionGuard, PermisosGuard, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class GatewayModule {}

@@ -167,6 +167,8 @@ export class VentasService {
         [datos.id],
       );
       const vendidas = new Map(datos.items.map((i) => [i.producto_id, i.vendidas]));
+      // INC-04: un producto repetido no puede pasar (antes prevalecía el último valor).
+      if (vendidas.size !== datos.items.length) throw error(400, 'No repitas un producto al finalizar la venta');
       if (lineas.some((l) => !vendidas.has(l.producto_id)) || vendidas.size !== lineas.length) {
         throw error(400, 'Indica las unidades vendidas de cada producto de la venta');
       }
@@ -183,10 +185,17 @@ export class VentasService {
         if (v < l.unidades_sacadas) vuelven.push({ producto_id: l.producto_id, cantidad: l.unidades_sacadas - v, precio: Number(l.precio_unitario) });
         await tx.query(`UPDATE detalle_ventas SET unidades_vendidas = $3 WHERE venta_id = $1 AND producto_id = $2`, [datos.id, l.producto_id, v]);
       }
+      // INC-02: si lo recaudado se aleja más del 20 % de lo esperado, hay que justificarlo.
+      const nota = datos.observacion?.trim();
+      if (fueraDeRango(esperado, datos.total_recaudado) && !(nota && nota.length >= 5)) {
+        throw error(
+          400,
+          `Lo recaudado ($${dinero(datos.total_recaudado).toFixed(2)}) difiere en más del 20 % de lo esperado ($${dinero(esperado).toFixed(2)}); explica la diferencia en la observación`,
+        );
+      }
       if (vuelven.length) {
         await this.movimiento(tx, datos.id, 'ENTRADA', 'DEVOLUCION', `Productos no vendidos de la venta #${datos.id}`, datos.usuario_id, vuelven);
       }
-      const nota = datos.observacion?.trim();
       await tx.query(
         `UPDATE ventas SET estado = 'FINALIZADA', total_esperado = $2, total_recaudado = $3, finalizado_por = $4, finalizado_at = now(),
                 observacion = CASE WHEN $5::text IS NULL THEN observacion ELSE CONCAT_WS(E'\\n', observacion, $5::text) END
@@ -225,8 +234,12 @@ export class VentasService {
   }
 
   private async validarFecha(tx: EntityManager, fecha: string) {
-    const [{ hoy }] = await tx.query(`SELECT ${HOY}::text AS hoy`);
+    const [{ hoy, minimo }] = await tx.query(
+      `SELECT ${HOY}::text AS hoy, (${HOY} - INTERVAL '1 year')::date::text AS minimo`,
+    );
     if (fecha > hoy) throw error(400, 'La fecha de la venta no puede ser posterior a hoy');
+    // INC-03: una venta de hace más de un año es casi seguro un error de digitación.
+    if (minimo && fecha < minimo) throw error(400, `La fecha de la venta no puede ser anterior a ${minimo}`);
   }
 
   /** Bloquea los productos (FOR UPDATE) para que dos ventas no saquen la misma existencia. */
@@ -263,6 +276,15 @@ export class VentasService {
       await tx.query(`UPDATE productos SET stock_actual = stock_actual + $2 WHERE id = $1`, [i.producto_id, signo * i.cantidad]);
     }
   }
+}
+
+/** Margen permitido entre lo recaudado y lo esperado sin dar una explicación. */
+export const MARGEN_RECAUDADO = 0.2;
+
+/** true si lo recaudado se aleja de lo esperado más que el margen (o hay recaudado sin nada esperado). */
+export function fueraDeRango(esperado: number, recaudado: number) {
+  if (esperado <= 0) return recaudado > 0;
+  return Math.abs(recaudado - esperado) > esperado * MARGEN_RECAUDADO;
 }
 
 /** Unidades enteras mayores que 0 y sin productos repetidos. */

@@ -4,6 +4,7 @@ import { RpcException } from '@nestjs/microservices';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ErrorRecepcion } from '../common/contrato';
+import { ManejoService, type PlantaOrigen } from './manejo.service';
 
 const error = (statusCode: number, message: string) =>
   new RpcException({ statusCode, message } satisfies ErrorRecepcion);
@@ -18,7 +19,7 @@ const nuevoCodigo = () => Array.from({ length: LARGO_CODIGO }, () => ALFABETO[ra
  * cosecha, peso y clasificación) de las entregas del pedido que se procesó.
  */
 const SQL_ORIGEN = `
-  SELECT l.codigo_lote, l.nombre_lote, pl.codigo_planta,
+  SELECT l.id AS lote_id, pl.id AS planta_id, l.codigo_lote, l.nombre_lote, pl.codigo_planta,
          COALESCE(r.fecha_1, ta.fecha_finalizacion::date, ta.fecha_fin)::text AS fecha_cosecha,
          rc.fecha_recepcion::text AS fecha_recepcion, rc.tamano, rc.calidad,
          SUM(er.kg)::float AS kg
@@ -31,7 +32,7 @@ const SQL_ORIGEN = `
     JOIN registros r             ON r.id = rc.registro_id
     JOIN tareas ta               ON ta.id = rc.tarea_id
    WHERE pp.id = $1
-   GROUP BY rc.id, l.codigo_lote, l.nombre_lote, pl.codigo_planta, r.fecha_1, ta.fecha_finalizacion, ta.fecha_fin
+   GROUP BY rc.id, l.id, pl.id, l.codigo_lote, l.nombre_lote, pl.codigo_planta, r.fecha_1, ta.fecha_finalizacion, ta.fecha_fin
    ORDER BY fecha_cosecha, l.codigo_lote, pl.codigo_planta`;
 
 /**
@@ -40,7 +41,10 @@ const SQL_ORIGEN = `
  */
 @Injectable()
 export class TrazabilidadService {
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    private readonly manejo: ManejoService,
+  ) {}
 
   /** Lotes de producto (lo envasado en cada proceso) con su código QR si ya lo tienen. */
   lotes() {
@@ -112,5 +116,38 @@ export class TrazabilidadService {
     if (!lote) throw error(404, 'El código no existe');
     const origen = await this.db.query(SQL_ORIGEN, [lote.proceso_id]);
     return { ...lote, origen };
+  }
+
+  /**
+   * Sprint 5 (HU05): consulta pública del QR, sin iniciar sesión. Solo
+   * devuelve datos del producto y de la fruta; nada de usuarios ni ids internos.
+   */
+  async publico(codigo: string) {
+    const t = await this.consultar(codigo);
+    const fechas = t.origen.map((o: { fecha_cosecha: string | null }) => o.fecha_cosecha).filter(Boolean).sort();
+    // Manejo del cultivo (sanidad y labores) de las plantas de origen antes de la cosecha.
+    const manejo = await this.manejo.deOrigen(t.origen as PlantaOrigen[]);
+    return {
+      codigo: t.codigo,
+      producto: t.producto,
+      presentacion: t.presentacion,
+      peso_neto_kg: t.peso_neto_kg,
+      descripcion: t.descripcion,
+      fecha_elaboracion: t.fecha_proceso,
+      rendimiento: t.rendimiento,
+      cosecha_desde: fechas[0] ?? null,
+      cosecha_hasta: fechas[fechas.length - 1] ?? null,
+      origen: t.origen.map((o: Record<string, unknown>) => ({
+        lote: o.codigo_lote,
+        nombre_lote: o.nombre_lote,
+        planta: o.codigo_planta,
+        fecha_cosecha: o.fecha_cosecha,
+        fecha_recepcion: o.fecha_recepcion,
+        tamano: o.tamano,
+        calidad: o.calidad,
+        kg: o.kg,
+      })),
+      manejo,
+    };
   }
 }

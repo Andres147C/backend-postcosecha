@@ -27,6 +27,7 @@ import {
   MOTIVOS_SALIDA,
   TAMANOS,
   TIPOS_IDENTIFICACION,
+  TIPOS_REPORTE,
   type Calidad,
   type EstadoPedido,
   type EstadoVenta,
@@ -34,6 +35,7 @@ import {
   type MotivoSalida,
   type Tamano,
   type TipoIdentificacion,
+  type TipoReporte,
 } from '../common/contrato';
 
 export class CrearRecepcionDto {
@@ -394,9 +396,9 @@ export class VendidasDto {
 }
 
 export class FinalizarVentaDto {
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(20)
+  @IsArray({ message: 'Indica las unidades vendidas de cada producto de la venta' })
+  @ArrayMinSize(1, { message: 'Indica las unidades vendidas de cada producto de la venta' })
+  @ArrayMaxSize(20, { message: 'La venta admite hasta 20 productos' })
   @ValidateNested({ each: true })
   @Type(() => VendidasDto)
   items: VendidasDto[];
@@ -422,4 +424,21 @@ export class AnularVentaDto {
 
 export class FiltrosVentasDto extends FiltrosFechasDto {
   @IsOptional() @IsIn(ESTADOS_VENTA) estado?: EstadoVenta;
+}
+
+// ------------------------------------------------ Sprint 5: reportes
+
+export class TipoReporteDto {
+  @IsIn(TIPOS_REPORTE, { message: 'Elige un tipo de reporte válido' })
+  tipo: TipoReporte;
+}
+
+export class FiltrosReporteDto {
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'La fecha de inicio no es válida' })
+  desde?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'La fecha de fin no es válida' })
+  hasta?: string;
 }

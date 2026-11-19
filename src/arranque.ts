@@ -1,4 +1,5 @@
-import { Type, ValidationPipe } from '@nestjs/common';
+import { Type } from '@nestjs/common';
+import { validacionGlobal } from './gateway/validacion';
 import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { NestExpressApplication } from '@nestjs/platform-express';
@@ -26,6 +27,15 @@ const normalizarOrigen = (valor: string) => {
 
 /** Levanta un microservicio TCP que solo escucha mensajes de la API Gateway. */
 async function iniciarMicroservicio(modulo: Type<unknown>, nombre: string, host: string, port: number) {
+  // Los mensajes TCP no llevan sesión: la API Gateway es la que valida.
+  // Si el microservicio escucha fuera de la máquina, cualquiera en la red
+  // podría saltarse la Gateway.
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `⚠️  El microservicio de ${nombre} escucha en ${host}: ciérralo con el firewall o una red privada; solo la API Gateway debe llegar a él.`,
+    );
+  }
   const app = await NestFactory.createMicroservice<MicroserviceOptions>(modulo, {
     transport: Transport.TCP,
     // Solo en la máquina local: nadie de afuera habla directo con el microservicio.
@@ -85,11 +95,20 @@ export async function iniciarGateway() {
   const origenes = [
     process.env.FRONTEND_POSTCOSECHA_URL ?? 'http://localhost:3007',
     process.env.FRONTEND_LOGIN_URL ?? 'http://localhost:3000',
+    // Orígenes adicionales separados por coma; por ejemplo, la IP de la PC en la red
+    // local para abrir desde un celular la página pública del QR.
+    ...(process.env.CORS_ORIGENES_EXTRA ?? '').split(',').filter((o) => o.trim()),
   ].map(normalizarOrigen);
-  app.enableCors({ origin: origenes, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], credentials: true });
+  app.enableCors({
+    origin: origenes,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    credentials: true,
+    // El frontend lee el nombre del PDF de los reportes.
+    exposedHeaders: ['Content-Disposition'],
+  });
 
   app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  app.useGlobalPipes(validacionGlobal());
 
   const port = Number(process.env.PORT ?? 3008);
   await app.listen(port);

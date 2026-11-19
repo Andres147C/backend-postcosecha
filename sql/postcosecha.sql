@@ -1,10 +1,18 @@
 -- =============================================================================
 -- Postcosecha (Cárdenas Rocero Freddy Andrés): cambios a la base del grupo.
--- Sprint 2: recepción de la fruta en postcosecha.
 --
--- Solo CREA las tablas de este módulo. Las cosechas se LEEN de las tablas del
--- módulo de gestión agronómica (tareas de tipo «Cosecha» y sus registros por
--- planta) y no se modifican.
+--   Sprint 2: recepciones, solicitudes_fruta, entregas_fruta, entrega_recepciones
+--   Sprint 3: procesos_pulpa (+ columnas nuevas en productos y movimientos)
+--   Sprint 4: codigos_qr, ventas, detalle_ventas
+--             (clientes, pedidos, detalle_pedidos y pedido_estados: primera
+--              versión de la comercialización, ya no se usan en el menú)
+--   Sprint 5: no agrega tablas; los reportes y la trazabilidad pública solo
+--             LEEN las tablas existentes.
+--
+-- Solo CREA las tablas de este módulo. Las cosechas y labores se LEEN de las
+-- tablas de gestión agronómica, y la sanidad de las del módulo de sanidad; no
+-- se modifican.
+-- Requisito: haber ejecutado antes las migraciones del proyecto /database.
 -- Todo va en una transacción y se puede ejecutar varias veces (idempotente).
 -- =============================================================================
 BEGIN;
