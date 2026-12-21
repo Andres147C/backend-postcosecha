@@ -16,6 +16,8 @@ export const PATRONES = {
   rechazarSolicitud: 'solicitud.rechazar',
   entregarSolicitud: 'solicitud.entregar',
   cerrarSolicitud: 'solicitud.cerrar',
+  confirmarEntrega: 'solicitud.entrega.recibida',
+  reportarEntrega: 'solicitud.entrega.no_llego',
 } as const;
 
 /** Quién hace la operación (lo pone la API Gateway con la sesión validada). */
@@ -40,6 +42,15 @@ export interface DatosSolicitud {
   cantidad_kg: number;
   fecha_requerida: string;
   motivo: string;
+  observacion?: string;
+}
+
+/** Lo que Alimentos dice de cada entrega: si le llegó o no. */
+export const ESTADOS_RECEPCION = ['POR_CONFIRMAR', 'RECIBIDA', 'NO_LLEGO'] as const;
+export type EstadoRecepcion = (typeof ESTADOS_RECEPCION)[number];
+
+/** Al confirmar: comentario opcional. Al reportar que no llegó: el motivo (obligatorio). */
+export interface DatosConfirmacion {
   observacion?: string;
 }
 

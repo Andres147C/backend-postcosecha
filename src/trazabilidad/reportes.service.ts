@@ -312,12 +312,12 @@ export class ReportesService {
               (SELECT STRING_AGG(DISTINCT l.codigo_lote, ', ')
                  FROM entregas_fruta e JOIN entrega_recepciones er ON er.entrega_id = e.id
                  JOIN recepciones rc ON rc.id = er.recepcion_id JOIN lotes l ON l.id = rc.lote_id
-                WHERE e.solicitud_id = pp.solicitud_id) AS lotes,
+                WHERE e.solicitud_id = pp.solicitud_id AND e.estado_recepcion = 'RECIBIDA') AS lotes,
               (SELECT MIN(COALESCE(r.fecha_1, ta.fecha_finalizacion::date, ta.fecha_fin))::text
                  FROM entregas_fruta e JOIN entrega_recepciones er ON er.entrega_id = e.id
                  JOIN recepciones rc ON rc.id = er.recepcion_id JOIN registros r ON r.id = rc.registro_id
                  JOIN tareas ta ON ta.id = rc.tarea_id
-                WHERE e.solicitud_id = pp.solicitud_id) AS cosecha,
+                WHERE e.solicitud_id = pp.solicitud_id AND e.estado_recepcion = 'RECIBIDA') AS cosecha,
               pp.rendimiento::float AS rendimiento
          FROM movimientos m
          JOIN procesos_pulpa pp ON pp.id = m.proceso_id

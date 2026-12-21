@@ -99,6 +99,21 @@ CREATE TABLE IF NOT EXISTS public.entregas_fruta (
 );
 CREATE INDEX IF NOT EXISTS idx_entregas_solicitud ON public.entregas_fruta (solicitud_id);
 
+-- Confirmación de Alimentos: cada entrega queda POR_CONFIRMAR hasta que quien
+-- pidió confirma que la fruta llegó (RECIBIDA) o avisa que NO_LLEGO; en ese
+-- caso la entrega deja de contar y la fruta vuelve a estar disponible. Solo
+-- la fruta RECIBIDA se puede procesar. Las entregas anteriores a este cambio
+-- se dan por recibidas (ya se procesaron).
+ALTER TABLE public.entregas_fruta ADD COLUMN IF NOT EXISTS estado_recepcion VARCHAR(14) NOT NULL DEFAULT 'RECIBIDA';
+ALTER TABLE public.entregas_fruta ALTER COLUMN estado_recepcion SET DEFAULT 'POR_CONFIRMAR';
+ALTER TABLE public.entregas_fruta ADD COLUMN IF NOT EXISTS recibido_por INTEGER REFERENCES public.usuarios (id);
+ALTER TABLE public.entregas_fruta ADD COLUMN IF NOT EXISTS recibido_at TIMESTAMPTZ;
+ALTER TABLE public.entregas_fruta ADD COLUMN IF NOT EXISTS observacion_recepcion TEXT;
+DO $$ BEGIN
+  ALTER TABLE public.entregas_fruta ADD CONSTRAINT chk_entregas_estado_recepcion
+    CHECK (estado_recepcion IN ('POR_CONFIRMAR', 'RECIBIDA', 'NO_LLEGO'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 -- De qué recepciones (y por tanto de qué lote y planta) salió cada entrega:
 -- es la base de la trazabilidad del producto.
 CREATE TABLE IF NOT EXISTS public.entrega_recepciones (
@@ -110,7 +125,8 @@ CREATE TABLE IF NOT EXISTS public.entrega_recepciones (
 );
 CREATE INDEX IF NOT EXISTS idx_entrega_recepciones_recepcion ON public.entrega_recepciones (recepcion_id);
 
--- Fruta disponible de cada recepción: lo útil (recibido − pérdidas) menos lo ya entregado.
+-- Fruta disponible de cada recepción: lo útil (recibido − pérdidas) menos lo ya
+-- entregado (sin contar las entregas que Alimentos reportó que no llegaron).
 CREATE OR REPLACE VIEW public.v_stock_recepciones AS
 SELECT rc.id AS recepcion_id,
        rc.lote_id,
@@ -120,7 +136,9 @@ SELECT rc.id AS recepcion_id,
        COALESCE(SUM(er.kg), 0)                                             AS kg_entregados,
        (rc.peso_recibido - rc.perdidas) - COALESCE(SUM(er.kg), 0)          AS kg_disponibles
   FROM public.recepciones rc
-  LEFT JOIN public.entrega_recepciones er ON er.recepcion_id = rc.id
+  LEFT JOIN (public.entrega_recepciones er
+             JOIN public.entregas_fruta e ON e.id = er.entrega_id AND e.estado_recepcion <> 'NO_LLEGO')
+         ON er.recepcion_id = rc.id
  GROUP BY rc.id;
 
 -- Permisos: pedir fruta (POST_COMPRAS ya existe y lo tiene la carrera de
@@ -166,16 +184,21 @@ COMMENT ON TABLE public.procesos_pulpa IS 'Postcosecha: procesamiento (pulpado) 
 CREATE INDEX IF NOT EXISTS idx_procesos_solicitud ON public.procesos_pulpa (solicitud_id);
 CREATE INDEX IF NOT EXISTS idx_procesos_fecha ON public.procesos_pulpa (fecha_proceso);
 
--- Fruta de cada pedido que todavía no se ha procesado.
-CREATE OR REPLACE VIEW public.v_fruta_por_procesar AS
-SELECT s.id AS solicitud_id,
-       s.kg_entregados                                         AS kg_entregados,
-       COALESCE(SUM(pp.materia_prima_kg), 0)                    AS kg_procesados,
-       s.kg_entregados - COALESCE(SUM(pp.materia_prima_kg), 0)  AS kg_por_procesar
-  FROM public.solicitudes_fruta s
-  LEFT JOIN public.procesos_pulpa pp ON pp.solicitud_id = s.id
- WHERE s.kg_entregados > 0
- GROUP BY s.id;
+-- Fruta de cada pedido que todavía no se ha procesado: solo cuenta la que
+-- Alimentos confirmó que recibió.
+DROP VIEW IF EXISTS public.v_fruta_por_procesar;
+CREATE VIEW public.v_fruta_por_procesar AS
+SELECT r.solicitud_id,
+       r.kg_recibidos,
+       COALESCE(p.kg, 0)                  AS kg_procesados,
+       r.kg_recibidos - COALESCE(p.kg, 0) AS kg_por_procesar
+  FROM (SELECT solicitud_id, SUM(cantidad_kg) AS kg_recibidos
+          FROM public.entregas_fruta
+         WHERE estado_recepcion = 'RECIBIDA'
+         GROUP BY solicitud_id) r
+  LEFT JOIN (SELECT solicitud_id, SUM(materia_prima_kg) AS kg
+               FROM public.procesos_pulpa
+              GROUP BY solicitud_id) p ON p.solicitud_id = r.solicitud_id;
 
 -- Productos (tabla del esquema original): se agrega la presentación y el
 -- peso neto, y el stock nunca puede quedar negativo.

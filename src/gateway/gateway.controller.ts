@@ -18,12 +18,14 @@ import { PermisosGuard, RequierePermisos } from './auth/permisos.guard';
 import { SesionGuard, UsuarioSesion } from './auth/sesion.guard';
 import {
   CrearRecepcionDto,
+  ConfirmarEntregaDto,
   CrearSolicitudDto,
   EntregaDto,
   FiltrosCosechasDto,
   FiltrosRecepcionesDto,
   FiltrosSolicitudesDto,
   RechazoDto,
+  ReportarEntregaDto,
 } from './dto';
 import { enviar } from './enviar';
 
@@ -149,6 +151,22 @@ export class GatewayController {
   @Patch('postcosecha/solicitudes/:id/cerrar')
   cerrar(@Param('id', ParseIntPipe) id: number, @Req() req: ConUsuario) {
     return this.enviar(PATRONES.cerrarSolicitud, { actor: actor(req), id });
+  }
+
+  /** Alimentos (quien pidió) confirma que la entrega le llegó. */
+  @UseGuards(SesionGuard, PermisosGuard)
+  @RequierePermisos('POST_COMPRAS')
+  @Patch('postcosecha/entregas/:id/recibida')
+  confirmarEntrega(@Param('id', ParseIntPipe) id: number, @Body() datos: ConfirmarEntregaDto, @Req() req: ConUsuario) {
+    return this.enviar(PATRONES.confirmarEntrega, { actor: actor(req), id, datos });
+  }
+
+  /** Alimentos (quien pidió) avisa que la entrega no le llegó: la fruta vuelve al stock. */
+  @UseGuards(SesionGuard, PermisosGuard)
+  @RequierePermisos('POST_COMPRAS')
+  @Patch('postcosecha/entregas/:id/no-llego')
+  reportarEntrega(@Param('id', ParseIntPipe) id: number, @Body() datos: ReportarEntregaDto, @Req() req: ConUsuario) {
+    return this.enviar(PATRONES.reportarEntrega, { actor: actor(req), id, datos });
   }
 
   private enviar<T>(patron: string, datos: unknown) {

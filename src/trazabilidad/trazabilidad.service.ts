@@ -24,7 +24,7 @@ const SQL_ORIGEN = `
          rc.fecha_recepcion::text AS fecha_recepcion, rc.tamano, rc.calidad,
          SUM(er.kg)::float AS kg
     FROM procesos_pulpa pp
-    JOIN entregas_fruta e        ON e.solicitud_id = pp.solicitud_id
+    JOIN entregas_fruta e        ON e.solicitud_id = pp.solicitud_id AND e.estado_recepcion = 'RECIBIDA'
     JOIN entrega_recepciones er  ON er.entrega_id = e.id
     JOIN recepciones rc          ON rc.id = er.recepcion_id
     JOIN lotes l                 ON l.id = rc.lote_id
@@ -58,7 +58,7 @@ export class TrazabilidadService {
                  JOIN entrega_recepciones er ON er.entrega_id = e.id
                  JOIN recepciones rc ON rc.id = er.recepcion_id
                  JOIN lotes l ON l.id = rc.lote_id
-                WHERE e.solicitud_id = pp.solicitud_id) AS lotes
+                WHERE e.solicitud_id = pp.solicitud_id AND e.estado_recepcion = 'RECIBIDA') AS lotes
          FROM movimientos m
          JOIN procesos_pulpa pp      ON pp.id = m.proceso_id
          JOIN detalle_movimientos d  ON d.movimiento_id = m.id
