@@ -116,6 +116,20 @@ export class EntregaDto {
   observacion?: string;
 }
 
+export class ConfirmarEntregaDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(300, { message: 'El comentario admite hasta 300 caracteres' })
+  observacion?: string;
+}
+
+export class ReportarEntregaDto {
+  @IsString()
+  @MinLength(3, { message: 'Indica qué pasó con la entrega' })
+  @MaxLength(300, { message: 'El motivo admite hasta 300 caracteres' })
+  observacion: string;
+}
+
 export class RechazoDto {
   @IsString()
   @MinLength(3, { message: 'Indica el motivo del rechazo' })

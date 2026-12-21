@@ -24,15 +24,16 @@ export class ProcesamientoService {
     return this.db.query(
       `SELECT s.id AS solicitud_id, s.motivo, s.fecha_requerida::text AS fecha_requerida,
               TRIM(CONCAT(u.nombres, ' ', u.apellidos)) AS solicitante,
-              v.kg_entregados::float AS kg_entregados, v.kg_procesados::float AS kg_procesados,
+              v.kg_recibidos::float AS kg_recibidos, v.kg_procesados::float AS kg_procesados,
               v.kg_por_procesar::float AS kg_por_procesar,
-              (SELECT MIN(e.fecha_entrega)::text FROM entregas_fruta e WHERE e.solicitud_id = s.id) AS primera_entrega,
+              (SELECT MIN(e.fecha_entrega)::text FROM entregas_fruta e
+                WHERE e.solicitud_id = s.id AND e.estado_recepcion = 'RECIBIDA') AS primera_entrega,
               (SELECT STRING_AGG(DISTINCT l.codigo_lote, ', ')
                  FROM entregas_fruta e
                  JOIN entrega_recepciones er ON er.entrega_id = e.id
                  JOIN recepciones rc ON rc.id = er.recepcion_id
                  JOIN lotes l ON l.id = rc.lote_id
-                WHERE e.solicitud_id = s.id) AS lotes
+                WHERE e.solicitud_id = s.id AND e.estado_recepcion = 'RECIBIDA') AS lotes
          FROM v_fruta_por_procesar v
          JOIN solicitudes_fruta s ON s.id = v.solicitud_id
          JOIN usuarios u ON u.id = s.solicitante_id
@@ -53,7 +54,8 @@ export class ProcesamientoService {
     return this.db.transaction(async (tx) => {
       // Bloquea el pedido: dos procesos simultáneos no usan la misma fruta.
       const [pedido] = await tx.query(
-        `SELECT s.id, (SELECT MIN(e.fecha_entrega)::text FROM entregas_fruta e WHERE e.solicitud_id = s.id) AS primera_entrega
+        `SELECT s.id, (SELECT MIN(e.fecha_entrega)::text FROM entregas_fruta e
+                        WHERE e.solicitud_id = s.id AND e.estado_recepcion = 'RECIBIDA') AS primera_entrega
            FROM solicitudes_fruta s WHERE s.id = $1 FOR UPDATE`,
         [datos.solicitud_id],
       );
@@ -63,9 +65,9 @@ export class ProcesamientoService {
         [datos.solicitud_id],
       );
       const disponible = fruta?.kg_por_procesar ?? 0;
-      if (disponible <= 0) throw error(409, 'Este pedido no tiene fruta pendiente de procesar');
+      if (disponible <= 0) throw error(409, 'Este pedido no tiene fruta recibida pendiente de procesar');
       if (datos.materia_prima_kg > disponible + 1e-9) {
-        throw error(400, `La materia prima no puede pasar de la fruta pendiente del pedido (${kg(disponible)})`);
+        throw error(400, `La materia prima no puede pasar de la fruta recibida pendiente del pedido (${kg(disponible)})`);
       }
 
       const [{ hoy }] = await tx.query(`SELECT ${HOY}::text AS hoy`);

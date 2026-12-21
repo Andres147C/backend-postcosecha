@@ -1,7 +1,7 @@
 import { Controller } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { PATRONES } from '../common/contrato';
-import type { DatosEntrega, DatosSolicitud, OperacionSolicitud } from '../common/contrato';
+import type { DatosConfirmacion, DatosEntrega, DatosSolicitud, OperacionSolicitud } from '../common/contrato';
 import { SolicitudesService } from './solicitudes.service';
 
 /** Mensajes TCP de las solicitudes de fruta (los envía la API Gateway). */
@@ -52,5 +52,17 @@ export class SolicitudesController {
   @MessagePattern(PATRONES.cerrarSolicitud)
   cerrar(@Payload() m: OperacionSolicitud) {
     return this.servicio.cerrar(m.actor, m.id!);
+  }
+
+  /** Alimentos confirma que la entrega (m.id) le llegó. */
+  @MessagePattern(PATRONES.confirmarEntrega)
+  confirmarEntrega(@Payload() m: OperacionSolicitud<DatosConfirmacion>) {
+    return this.servicio.confirmarEntrega(m.actor, m.id!, m.datos ?? {});
+  }
+
+  /** Alimentos avisa que la entrega (m.id) no le llegó. */
+  @MessagePattern(PATRONES.reportarEntrega)
+  reportarEntrega(@Payload() m: OperacionSolicitud<DatosConfirmacion>) {
+    return this.servicio.reportarEntrega(m.actor, m.id!, m.datos ?? {});
   }
 }

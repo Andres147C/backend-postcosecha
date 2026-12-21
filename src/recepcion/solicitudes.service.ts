@@ -4,6 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import {
   Actor,
+  DatosConfirmacion,
   DatosEntrega,
   DatosSolicitud,
   ErrorRecepcion,
@@ -38,7 +39,17 @@ const SQL_SOLICITUDES = `
          s.solicitante_id,
          TRIM(CONCAT(us.nombres, ' ', us.apellidos)) AS solicitante,
          c.nombre                                    AS carrera,
-         NULLIF(TRIM(CONCAT(ua.nombres, ' ', ua.apellidos)), '') AS atendido_por
+         NULLIF(TRIM(CONCAT(ua.nombres, ' ', ua.apellidos)), '') AS atendido_por,
+         -- Lo que Alimentos ya confirmó que le llegó (solo eso se puede procesar).
+         (SELECT COALESCE(SUM(e.cantidad_kg), 0)::float FROM entregas_fruta e
+           WHERE e.solicitud_id = s.id AND e.estado_recepcion = 'RECIBIDA') AS kg_recibidos,
+         -- Entregas que esperan que Alimentos diga si le llegaron.
+         (SELECT COALESCE(json_agg(json_build_object(
+                   'id', e.id, 'cantidad_kg', e.cantidad_kg::float, 'fecha_entrega', e.fecha_entrega::text,
+                   'entregado_por', TRIM(CONCAT(ue.nombres, ' ', ue.apellidos)))
+                   ORDER BY e.fecha_entrega, e.id), '[]')
+            FROM entregas_fruta e JOIN usuarios ue ON ue.id = e.entregado_por
+           WHERE e.solicitud_id = s.id AND e.estado_recepcion = 'POR_CONFIRMAR') AS por_confirmar
     FROM solicitudes_fruta s
     JOIN usuarios us      ON us.id = s.solicitante_id
     LEFT JOIN carreras c  ON c.id = s.carrera_id
@@ -144,18 +155,21 @@ export class SolicitudesService {
     const entregas = await this.db.query(
       `SELECT e.id, e.cantidad_kg::float AS cantidad_kg, e.fecha_entrega::text AS fecha_entrega, e.observacion,
               TRIM(CONCAT(u.nombres, ' ', u.apellidos)) AS entregado_por,
+              e.estado_recepcion, e.recibido_at, e.observacion_recepcion,
+              NULLIF(TRIM(CONCAT(ur.nombres, ' ', ur.apellidos)), '') AS recibido_por,
               COALESCE(json_agg(json_build_object(
                 'codigo_lote', l.codigo_lote, 'codigo_planta', p.codigo_planta,
                 'fecha_recepcion', rc.fecha_recepcion, 'kg', er.kg::float)
                 ORDER BY rc.fecha_recepcion) FILTER (WHERE er.recepcion_id IS NOT NULL), '[]') AS origen
          FROM entregas_fruta e
          JOIN usuarios u ON u.id = e.entregado_por
+         LEFT JOIN usuarios ur ON ur.id = e.recibido_por
          LEFT JOIN entrega_recepciones er ON er.entrega_id = e.id
          LEFT JOIN recepciones rc ON rc.id = er.recepcion_id
          LEFT JOIN lotes l ON l.id = rc.lote_id
          LEFT JOIN plantas p ON p.id = rc.planta_id
         WHERE e.solicitud_id = $1
-        GROUP BY e.id, u.nombres, u.apellidos
+        GROUP BY e.id, u.nombres, u.apellidos, ur.nombres, ur.apellidos
         ORDER BY e.fecha_entrega, e.id`,
       [id],
     );
@@ -268,8 +282,8 @@ export class SolicitudesService {
       await this.notificar(tx, s.solicitante_id,
         completa ? 'Tu pedido fue entregado' : 'Entrega parcial de tu pedido',
         completa
-          ? `Se entregaron los ${kg(s.cantidad_kg)} de guanábana que pediste.`
-          : `Se entregaron ${kg(datos.cantidad_kg)}; llevas ${kg(entregado)} de ${kg(s.cantidad_kg)}.`,
+          ? `Se entregaron los ${kg(s.cantidad_kg)} de guanábana que pediste. Confirma en Mis pedidos si te llegó.`
+          : `Se entregaron ${kg(datos.cantidad_kg)}; llevas ${kg(entregado)} de ${kg(s.cantidad_kg)}. Confirma en Mis pedidos si te llegó.`,
         ENLACE_PEDIDOS);
       return { id: entregaId, estado: completa ? 'ENTREGADA' : 'PARCIAL' };
     });
@@ -287,7 +301,81 @@ export class SolicitudesService {
     });
   }
 
+  /**
+   * Quien pidió confirma que la entrega le llegó. Desde ese momento esa fruta
+   * se puede procesar. Avisa a quien la entregó.
+   */
+  async confirmarEntrega(actor: Actor, entregaId: number, datos: DatosConfirmacion) {
+    return this.db.transaction(async (tx) => {
+      const e = await this.bloquearEntrega(tx, actor, entregaId);
+      const observacion = datos.observacion?.trim() || null;
+      await tx.query(
+        `UPDATE entregas_fruta
+            SET estado_recepcion = 'RECIBIDA', recibido_por = $2, recibido_at = now(), observacion_recepcion = $3
+          WHERE id = $1`,
+        [entregaId, actor.usuario_id, observacion],
+      );
+      await this.notificar(tx, e.entregado_por, 'Alimentos recibió la fruta',
+        `${e.solicitante} confirmó que recibió los ${kg(e.cantidad_kg)} entregados el ${e.fecha_entrega}.${observacion ? ` Comentario: ${observacion}` : ''}`,
+        ENLACE_DESPACHO);
+      return { ok: true };
+    });
+  }
+
+  /**
+   * Quien pidió avisa que la entrega no le llegó: la entrega deja de contar,
+   * su fruta vuelve a estar disponible en postcosecha y la solicitud se
+   * reabre para que Agropecuaria la vuelva a entregar.
+   */
+  async reportarEntrega(actor: Actor, entregaId: number, datos: DatosConfirmacion) {
+    const motivo = datos.observacion?.trim();
+    if (!motivo) throw error(400, 'Indica qué pasó con la entrega');
+    return this.db.transaction(async (tx) => {
+      // Devuelve fruta al stock: que no se cruce con una entrega simultánea.
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext('postcosecha.stock'))`);
+      const e = await this.bloquearEntrega(tx, actor, entregaId);
+      await tx.query(
+        `UPDATE entregas_fruta
+            SET estado_recepcion = 'NO_LLEGO', recibido_por = $2, recibido_at = now(), observacion_recepcion = $3
+          WHERE id = $1`,
+        [entregaId, actor.usuario_id, motivo],
+      );
+      const entregado = Math.max(0, Math.round((Number(e.kg_entregados) - Number(e.cantidad_kg)) * 100) / 100);
+      // La solicitud vuelve a quedar por atender (también si estaba cerrada).
+      const estado: EstadoSolicitud = entregado > 0 ? 'PARCIAL' : 'APROBADA';
+      await tx.query(
+        `UPDATE solicitudes_fruta SET kg_entregados = $2, estado = $3, actualizado_at = now() WHERE id = $1`,
+        [e.solicitud_id, entregado, estado],
+      );
+      await this.notificar(tx, e.entregado_por, 'La fruta no llegó a Alimentos',
+        `${e.solicitante} indica que no recibió los ${kg(e.cantidad_kg)} entregados el ${e.fecha_entrega}: ${motivo}. La fruta volvió a estar disponible para entregarla de nuevo.`,
+        ENLACE_DESPACHO);
+      return { ok: true, estado };
+    });
+  }
+
   // ------------------------------------------------------------------ apoyo
+
+  /** Entrega por confirmar de una solicitud de quien la confirma (bloquea ambas). */
+  private async bloquearEntrega(tx: EntityManager, actor: Actor, entregaId: number) {
+    const [e] = await tx.query(
+      `SELECT e.id, e.solicitud_id, e.cantidad_kg, e.fecha_entrega::text AS fecha_entrega, e.entregado_por,
+              e.estado_recepcion, s.solicitante_id, s.kg_entregados,
+              TRIM(CONCAT(u.nombres, ' ', u.apellidos)) AS solicitante
+         FROM entregas_fruta e
+         JOIN solicitudes_fruta s ON s.id = e.solicitud_id
+         JOIN usuarios u ON u.id = s.solicitante_id
+        WHERE e.id = $1
+          FOR UPDATE OF e, s`,
+      [entregaId],
+    );
+    if (!e) throw error(404, 'La entrega no existe');
+    if (e.solicitante_id !== actor.usuario_id) throw error(403, 'Solo quien hizo la solicitud puede confirmar sus entregas');
+    if (e.estado_recepcion !== 'POR_CONFIRMAR') {
+      throw error(409, e.estado_recepcion === 'RECIBIDA' ? 'Esta entrega ya se confirmó como recibida' : 'Esta entrega ya se reportó como no recibida');
+    }
+    return e;
+  }
 
   private async bloquear(tx: EntityManager, id: number) {
     const [s] = await tx.query(
